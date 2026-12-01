@@ -2533,7 +2533,7 @@ class PanaceaIllustratedSins(PanaceaCoinRestoration):
 
 
 # PANACEA — atualização independente, sem instalador.
-PANACEA_VERSION = "1.6.0"
+PANACEA_VERSION = "1.6.1"
 PANACEA_REPO = "gokusenasouza-art/PANACEA-UPDATES"
 
 class PanaceaWithUpdates(PanaceaIllustratedSins):
@@ -2546,7 +2546,75 @@ class PanaceaWithUpdates(PanaceaIllustratedSins):
         updates.add_command(label="Buscar atualizações", command=lambda: self.check_updates(False))
         updates.add_command(label="Versão " + PANACEA_VERSION, state="disabled")
         menu.add_cascade(label="ATUALIZAÇÕES", menu=updates)
+        link = tk.Menu(menu, tearoff=False)
+        link.add_command(label="EXPORTAR PARA TERMINUS", command=self.export)
+        menu.add_cascade(label="PANACEA LINK", menu=link)
         root.after(2500, lambda: self.check_updates(True))
+
+
+    def export(self):
+        """PNG visual com dados de jogo, compatível com TERMINUS 6.3.32+."""
+        from PIL.PngImagePlugin import PngInfo
+        import os, tempfile
+        try:
+            texts=[str(o.get("text","")) for o in self.items if o.get("kind")=="text"]
+            titles=[o for o in self.items if o.get("kind")=="text" and 35<=o.get("y",0)<=140 and o.get("x",0)>=430]
+            guess=str(max(titles,key=lambda o:o.get("size",0)).get("text","")) if titles else self.project_title
+            name=simpledialog.askstring("PANACEA LINK","Nome da identidade no Terminus:",initialvalue=guess,parent=self.root)
+            if name is None:return
+            name=name.strip()
+            if not name or len(name)>100:raise ValueError("Nome precisa ter de 1 a 100 caracteres.")
+            hp_guess=135
+            for t in texts:
+                m=re.search(r"(?:♥|HP\s*)\s*(\d+)",t,re.I)
+                if m:
+                    hp_guess=max(1,min(9999,int(m.group(1))))
+                    break
+            hp=simpledialog.askinteger("PANACEA LINK","HP máximo e inicial da identidade:",initialvalue=hp_guess,minvalue=1,maxvalue=9999,parent=self.root)
+            if hp is None:return
+            skills=[]
+            for o in self.items:
+                if o.get("kind")!="skill":continue
+                coins=o.get("coin_data") or [
+                    {"type":"Normal","effects":[{"trigger":o.get("trigger","On Hit"),"effect":o.get("effect","Burn"),"amount":o.get("amount",0),"count":0,"target":"Alvo","condition":""}]}
+                    for _ in range(int(o.get("coins",1)))]
+                clean=[]
+                for coin in coins:
+                    effects=[]
+                    for ef in coin.get("effects",[]):
+                        effects.append(dict(trigger=str(ef.get("trigger","On Hit")),effect=str(ef.get("effect","")),amount=int(ef.get("amount") or 0),count=int(ef.get("count") or 0),target=str(ef.get("target","Alvo")),condition=str(ef.get("condition",""))))
+                    clean.append(dict(type=str(coin.get("type","Normal")),effects=effects))
+                skills.append(dict(name=str(o.get("name","Habilidade")),sin=str(o.get("sin","IRA")),damage=str(o.get("damage","SLASH")),base=int(o.get("base",0)),bonus=int(o.get("bonus",0)),cost=int(o.get("cost",0)),weight=int(o.get("weight",1)),coin_data=clean))
+            if not 1<=len(skills)<=40 or any(not 1<=len(sk["coin_data"])<=10 for sk in skills):
+                raise ValueError("A ficha precisa de 1 a 40 habilidades, com 1 a 10 moedas cada.")
+            if not messagebox.askokcancel("PANACEA LINK",f"{len(skills)} habilidades serão exportadas.\nHP {hp} / {hp} | Sanidade 0 | Luz 5 | Emoção I.\nCusto de Luz não definido: 0. Defesa e efeitos especiais precisam de revisão no Terminus.\nContinuar?",parent=self.root):return
+            data=dict(format="PANACEA_DATA_LINK",version=1,name=name,status=dict(hp_max=hp,hp=hp,san=0,luz=5,emocao=1),skills=skills,texts=texts)
+            payload=json.dumps(data,ensure_ascii=False,separators=(",",":"))
+            if len(payload.encode("utf-8"))>500000:raise ValueError("Data Link acima do limite.")
+            path=filedialog.asksaveasfilename(parent=self.root,defaultextension=".png",filetypes=[("PNG para Terminus","*.png")],initialfile="Identidade.png")
+            if not path:return
+            target=Path(path)
+            if target.suffix.lower()!=".png":target=target.with_suffix(".png")
+            pnginfo=PngInfo()
+            pnginfo.add_itxt("PanaceaDataLink",payload)
+            image=self.full_bitmap().convert("RGB")
+            if image.width*image.height>32000000:raise ValueError("Imagem excede 32 megapixels.")
+            fd,temp=tempfile.mkstemp(prefix=".panacea-export-",suffix=".png",dir=target.parent)
+            os.close(fd)
+            try:
+                image.save(temp,format="PNG",pnginfo=pnginfo)
+                if os.path.getsize(temp)>64*1024*1024:raise ValueError("PNG excede 64 MB.")
+                with Image.open(temp) as check:
+                    if check.format!="PNG" or json.loads(check.info.get("PanaceaDataLink","null"))!=data:
+                        raise ValueError("Falha na verificação do Data Link.")
+                    check.verify()
+                os.replace(temp,target)
+            finally:
+                if os.path.exists(temp):os.unlink(temp)
+            self.status_text("Data Link verificado: "+target.name)
+            messagebox.showinfo("PANACEA LINK","PNG com Data Link verificado!\nNo Terminus: Identidades > PANACEA LINK > selecione este arquivo.",parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("Exportar para Terminus",str(exc),parent=self.root)
 
     def _update_task(self, worker, callback):
         import threading, queue
